@@ -164,6 +164,12 @@ tr:nth-child(3) .rank-no { color: #b45309; }
       <div class="month-btns" id="month-btns"></div>
       <div class="chart-card">
         <div class="chart-title" id="daily-title">📅 일별 매출 추이</div>
+        <div class="month-btns" style="margin-bottom:10px">
+          <button class="month-btn active" id="dv-day" onclick="setDailyView('day')">일별</button>
+          <button class="month-btn" id="dv-cum" onclick="setDailyView('cum')">누적</button>
+          <label style="font-size:12px;color:#475569;display:flex;align-items:center;gap:4px;margin-left:8px;cursor:pointer"><input type="checkbox" id="dv-prev" checked onchange="renderDailyChart();renderDailyTable()">전월 비교</label>
+        </div>
+        <div id="daily-cmp" style="font-size:12px;color:#475569;margin-bottom:8px;line-height:1.7"></div>
         <div class="chart-wrap"><canvas id="c-daily"></canvas></div>
       </div>
       <div class="chart-card">
@@ -201,6 +207,15 @@ tr:nth-child(3) .rank-no { color: #b45309; }
 const G = { months:[], rankMonths:{}, rankMonth:'', curMonth:0,
   rankFilter:{ search:'', margin:'all', sortCol:'total', sortDir:-1 } };
 const charts = {};
+G.dailyView = 'day';
+function setDailyView(v){ G.dailyView=v;
+  document.getElementById('dv-day').classList.toggle('active',v==='day');
+  document.getElementById('dv-cum').classList.toggle('active',v==='cum');
+  renderDailyChart(); }
+// 전월 데이터/마지막 실적일 헬퍼
+function prevMonthOf(i){ return i>0 ? G.months[i-1] : null; }
+function lastDataDay(m){ let L=0; m.daily.forEach(d=>{ if(d.전채널) L=d.day; }); return L; }
+function prevByDay(i){ const p=prevMonthOf(i), o={}; if(p) p.daily.forEach(d=>{o[d.day]=d.전채널||0;}); return o; }
 const COLS_IDX = { 쇼룸:1, 자사몰:2, 스마트스토어:3, 자사채널:4, 팝업:5, 압구정:6, 컬리:7, SSF:8, 외부채널:9, 전채널:10 };
 const CH_COLORS = { 자사몰:'#3b82f6', 쇼룸:'#10b981', 스마트스토어:'#22d3ee', 압구정:'#f59e0b', SSF:'#8b5cf6', 컬리:'#06b6d4', 팝업:'#ec4899' };
 
@@ -471,17 +486,43 @@ function renderDailyChart() {
   if (charts.daily) { charts.daily.destroy(); }
   const m = G.months[G.curMonth];
   if (!m) return;
-  document.getElementById('daily-title').textContent = `📅 ${m.name} 일별 매출 추이`;
+  const cum = G.dailyView==='cum';
+  const pm = prevMonthOf(G.curMonth);
+  const showPrev = !!pm && document.getElementById('dv-prev').checked;
+  const pb = prevByDay(G.curMonth);
+  const L = lastDataDay(m);
+  document.getElementById('daily-title').textContent = `📅 ${m.name} ${cum?'누적':'일별'} 매출 추이`;
   const labels = m.daily.map(d=>`${d.day}일`);
   const hasPrevYear = m.daily.some(d => d.전년);
   const ctx = document.getElementById('c-daily').getContext('2d');
-  const dailyDatasets = [
-    { label:'전채널', type:'line', data:m.daily.map(d=>d.전채널), borderColor:'#1e40af', backgroundColor:'transparent', fill:false, tension:0.3, pointRadius:2, pointHoverRadius:5, borderWidth:2, yAxisID:'y' },
-  ];
-  if (hasPrevYear) {
-    dailyDatasets.push({ label:'전채널(전년 동기간)', type:'line', data:m.daily.map(d=>d.전년||0), borderColor:'#94a3b8', backgroundColor:'transparent', fill:false, tension:0.3, borderDash:[5,4], pointRadius:1, pointHoverRadius:4, borderWidth:2, yAxisID:'y' });
+  // 누적 계산 (실적 없는 미래 일자는 null)
+  const accum = (arr, upto) => { let s=0; return arr.map((v,i)=>{ if(upto!=null && i+1>upto) return null; s+=(v||0); return s; }); };
+  const cur = m.daily.map(d=>(L>0 && d.day>L) ? null : (d.전채널||0));   // 실적 없는 미래 일자는 선을 끊음
+  const prv = m.daily.map(d=>pb[d.day]);
+  const pyr = m.daily.map(d=>d.전년||0);
+  // 요약 문구: 같은 일수(1~L일) 누계 비교
+  let cmp = '';
+  if (pm && L>0) {
+    const cs = cur.slice(0,L).reduce((a,b)=>a+(b||0),0);
+    const ps = m.daily.slice(0,L).reduce((a,d)=>a+(pb[d.day]||0),0);
+    const pt = Object.values(pb).reduce((a,b)=>a+b,0);
+    const diff = cs-ps;
+    cmp = `<b>${m.name} 1~${L}일</b> ${K(cs)} · <b>${pm.name} 1~${L}일</b> ${K(ps)} → <span class="${diff>=0?'pos':'neg-val'}">${diff>=0?'▲':'▼'} ${K(Math.abs(diff))} (${pct(cs,ps)})</span><br><span style="color:#94a3b8">${pm.name} 전체 ${K(pt)} 대비 ${m.name} 누계 진도율 ${pt?(cs/pt*100).toFixed(1):'-'}%</span>`;
   }
-  dailyDatasets.push(
+  document.getElementById('daily-cmp').innerHTML = cmp;
+  let datasets, type='bar';
+  if (cum) {
+    type='line';
+    datasets = [{ label:`${m.name} 누적`, data:accum(cur,L), borderColor:'#1e40af', backgroundColor:'#1e40af22', fill:false, tension:0.2, pointRadius:2, borderWidth:3 }];
+    if (showPrev) datasets.push({ label:`${pm.name} 누적`, data:accum(prv,null), borderColor:'#f97316', backgroundColor:'transparent', fill:false, tension:0.2, borderDash:[6,4], pointRadius:1, borderWidth:2 });
+    if (hasPrevYear) datasets.push({ label:'전년 동기간 누적', data:accum(pyr,null), borderColor:'#94a3b8', backgroundColor:'transparent', fill:false, tension:0.2, borderDash:[2,3], pointRadius:0, borderWidth:2 });
+  } else {
+    datasets = [
+      { label:'전채널', type:'line', data:cur, borderColor:'#1e40af', backgroundColor:'transparent', fill:false, tension:0.3, pointRadius:2, pointHoverRadius:5, borderWidth:2, yAxisID:'y' },
+    ];
+    if (showPrev) datasets.push({ label:`전채널(${pm.name})`, type:'line', data:prv, borderColor:'#f97316', backgroundColor:'transparent', fill:false, tension:0.3, borderDash:[6,4], pointRadius:1, pointHoverRadius:4, borderWidth:2, yAxisID:'y' });
+    if (hasPrevYear) datasets.push({ label:'전채널(전년 동기간)', type:'line', data:pyr, borderColor:'#94a3b8', backgroundColor:'transparent', fill:false, tension:0.3, borderDash:[5,4], pointRadius:1, pointHoverRadius:4, borderWidth:2, yAxisID:'y' });
+    datasets.push(
       { label:'쇼룸',         data:m.daily.map(d=>d.쇼룸||0),         backgroundColor:'#10b98199', borderColor:'#10b981', borderWidth:1 },
       { label:'자사몰',       data:m.daily.map(d=>d.자사몰||0),       backgroundColor:'#3b82f699', borderColor:'#3b82f6', borderWidth:1 },
       { label:'팝업',         data:m.daily.map(d=>d.팝업||0),         backgroundColor:'#ec489999', borderColor:'#ec4899', borderWidth:1 },
@@ -489,10 +530,11 @@ function renderDailyChart() {
       { label:'컬리',         data:m.daily.map(d=>d.컬리||0),         backgroundColor:'#06b6d499', borderColor:'#06b6d4', borderWidth:1 },
       { label:'스마트스토어', data:m.daily.map(d=>d.스마트스토어||0), backgroundColor:'#22d3ee99', borderColor:'#22d3ee', borderWidth:1 },
       { label:'SSF',          data:m.daily.map(d=>d.SSF||0),          backgroundColor:'#8b5cf699', borderColor:'#8b5cf6', borderWidth:1 },
-  );
+    );
+  }
   charts.daily = new Chart(ctx, {
-    type:'bar',
-    data:{ labels, datasets: dailyDatasets },
+    type,
+    data:{ labels, datasets },
     options:{
       plugins:{
         legend:{labels:{color:'#475569',boxWidth:12,padding:12}},
@@ -510,9 +552,12 @@ function renderDailyTable() {
   const m = G.months[G.curMonth];
   if (!m) return;
   const hasPrevYear = m.daily.some(d => d.전년);
+  const pm = prevMonthOf(G.curMonth), pb = prevByDay(G.curMonth);
+  const showPrev = !!pm && document.getElementById('dv-prev').checked;
   const DCOLS = ['쇼룸','자사몰','자사채널','팝업','압구정','컬리','스마트스토어','SSF','외부채널','전채널'];
   if (hasPrevYear) DCOLS.push('전년');
-  let html = `<thead><tr><th>일</th>${DCOLS.map(c=>`<th>${c==='전년'?'전채널(전년)':c}</th>`).join('')}${hasPrevYear?'<th>YoY 증감</th>':''}</tr></thead><tbody>`;
+  if (showPrev) DCOLS.push('전월');
+  let html = `<thead><tr><th>일</th>${DCOLS.map(c=>`<th>${c==='전년'?'전채널(전년)':c==='전월'?`전채널(${pm.name})`:c}</th>`).join('')}${hasPrevYear?'<th>YoY 증감</th>':''}${showPrev?`<th>${pm.name} 대비</th>`:''}</tr></thead><tbody>`;
   let totals = {};
   DCOLS.forEach(c => { totals[c]=0; });
   // 채널 일매출 강조 기준 (원, VAT 기준은 원본 데이터와 동일)
@@ -521,10 +566,12 @@ function renderDailyTable() {
     if (c !== '자사몰' || v === null || v === undefined || v === 0) return '';   // 자사몰만 · 0원(매출없음) 제외
     return v >= HI ? ' class="d-hi"' : v <= LO ? ' class="d-lo"' : '';      // 마이너스(환불 초과)도 500만원 이하로 표시
   };
-  m.daily.forEach(d => {
-    html += `<tr><td>${d.day}일</td>${DCOLS.map(c=>{totals[c]+=(d[c]||0);return`<td${cellCls(c,d[c])}>${K(d[c])}</td>`;}).join('')}${hasPrevYear?`<td>${d.전년?chgHtml(d.전채널-d.전년):'-'}</td>`:''}</tr>`;
+  const Lday = lastDataDay(m);
+  m.daily.forEach(d0 => {
+    const d = Object.assign({}, d0, { 전월: pb[d0.day] });
+    html += `<tr><td>${d.day}일</td>${DCOLS.map(c=>{totals[c]+=(d[c]||0);return`<td${cellCls(c,d[c])}>${K(d[c])}</td>`;}).join('')}${hasPrevYear?`<td>${d.전년?chgHtml(d.전채널-d.전년):'-'}</td>`:''}${showPrev?`<td>${d.day<=Lday&&d.전월!=null?chgHtml((d.전채널||0)-d.전월):'-'}</td>`:''}</tr>`;
   });
-  html += `<tr class="total-row"><td>합계</td>${DCOLS.map(c=>`<td>${K(totals[c])}</td>`).join('')}${hasPrevYear?`<td>${chgHtml(totals['전채널']-totals['전년'])}</td>`:''}</tr>`;
+  html += `<tr class="total-row"><td>합계</td>${DCOLS.map(c=>`<td>${K(totals[c])}</td>`).join('')}${hasPrevYear?`<td>${chgHtml(totals['전채널']-totals['전년'])}</td>`:''}${showPrev?`<td>${chgHtml(m.daily.filter(x=>x.day<=Lday).reduce((a,x)=>a+(x.전채널||0)-(pb[x.day]||0),0))}</td>`:''}</tr>`;
   html += '</tbody>';
   document.getElementById('t-daily').innerHTML = html;
   const tbl = document.getElementById('t-daily');
