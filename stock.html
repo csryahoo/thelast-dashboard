@@ -99,6 +99,14 @@ tr.open-row td{background:#f8fafc;color:#475569;}
 .stot .tv{font-size:20px;font-weight:800;color:#0f172a;line-height:1.3}
 .stot .tv small{font-size:12px;font-weight:600;color:#64748b;margin-left:3px}
 .stot .ts{font-size:11px;color:#94a3b8}
+.stot .ssum{flex:1;min-width:420px;padding:6px 12px;overflow-x:auto}
+.ssum table{border-collapse:collapse;width:100%;font-size:11px}
+.ssum th{color:#64748b;font-weight:600;padding:2px 8px;text-align:right;white-space:nowrap}
+.ssum td{padding:2px 8px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ssum td:first-child,.ssum th:first-child{text-align:left}
+.ssum tr.tot td{border-top:1px solid #cbd5e1;font-weight:800}
+.ssum .cur{background:#eff6ff}
+.ssum .pc{color:#94a3b8;font-size:10px;margin-left:3px}
 .ths{cursor:pointer;user-select:none;white-space:nowrap}.ths:hover{color:#2563eb}.ths i{font-style:normal;color:#2563eb;margin-left:3px}
 .tr-wrap>div{min-width:0}
 .tr-list{max-height:430px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;margin-top:6px;background:#fff}
@@ -645,6 +653,7 @@ function renderItemsTable(){
 let stockFltSsn='all', stockCurMonth='', stockSearchQ='', stockFltDiv='all', stockPage=0, stockFiltered=[], stockSortKey='qty', stockSortDir=-1;
 function initStockTab(){
   { const se=document.getElementById('stock-ssn'); if(se){ se.style.display=G.firstSeen?'':'none'; se.innerHTML='<option value="all">시즌 전체</option>'+seasonOptionsHtml(Object.keys(G.firstSeen||{})); stockFltSsn='all'; } }
+  buildSsnSum();
   const months=Object.keys(G.stockByMonth);
   if(!months.length){ document.getElementById('stock-month-btns').innerHTML='<span style="color:#94a3b8">데이터 없음</span>'; return; }
   const ordered=months.sort((a,b)=>parseInt(b)-parseInt(a));
@@ -687,6 +696,33 @@ function stockSsnSet(v){ stockFltSsn=v; stockPage=0; applyStockFilter(); renderS
 function stockFlt(f,btn){ stockFltDiv=f; stockPage=0; document.querySelectorAll('#t3 .ftab').forEach(b=>b.classList.remove('on')); btn.classList.add('on'); applyStockFilter(); renderStockTable(); }
 function stockSearch(){ stockSearchQ=document.getElementById('stock-srch').value; stockPage=0; applyStockFilter(); renderStockTable(); }
 function stockPg(d){ const max=Math.ceil(stockFiltered.length/PAGE)-1; stockPage=Math.max(0,Math.min(max,stockPage+d)); renderStockTable(); }
+let SSN_SUM=null;
+function buildSsnSum(){
+  if(!G.firstSeen){ SSN_SUM=null; return; }
+  const months=Object.keys(G.stockByMonth).sort((a,b)=>parseInt(a)-parseInt(b)), out={};
+  months.forEach(m=>{
+    const r={SS:[0,0],FW:[0,0],'이월':[0,0],'미확인':[0,0]};
+    (G.stockByMonth[m]||[]).forEach(d=>{
+      const i=seasonInfo(d.code); const k=!i?'미확인':(i.label==='이월'||i.label==='미확인')?i.label:i.label.slice(2);
+      const t=r[k]||r['미확인']; t[0]+=d.qty||0; t[1]+=d.amt||0;
+    });
+    out[m]=r;
+  });
+  SSN_SUM={months,data:out};
+}
+function ssnSumHtml(){
+  if(!SSN_SUM||!SSN_SUM.months.length) return '';
+  const {months,data}=SSN_SUM;
+  const rows=['SS','FW','이월','미확인'].filter(k=>months.some(m=>data[m][k][0]||data[m][k][1]));
+  const lbl={SS:'SS 시즌',FW:'FW 시즌','이월':'이월(23년 이전)','미확인':'미확인'};
+  const th=months.map(m=>`<th class="${m===stockCurMonth?'cur':''}">${m}</th>`).join('');
+  const tr=rows.map(k=>`<tr><td><span class="ssn ${k==='SS'?'ssn-ss':k==='FW'?'ssn-fw':k==='이월'?'ssn-old':'ssn-na'}">${lbl[k]}</span></td>`+months.map(m=>{
+    const a=data[m][k][1], tot=['SS','FW','이월','미확인'].reduce((n,x)=>n+data[m][x][1],0);
+    return `<td class="${m===stockCurMonth?'cur':''}" title="${fmt(data[m][k][0])}개 · ${fmt(a)}원">${K(a)}<span class="pc">${tot?(a/tot*100).toFixed(0)+'%':''}</span></td>`;
+  }).join('')+'</tr>').join('');
+  const tt=`<tr class="tot"><td>합계</td>`+months.map(m=>`<td class="${m===stockCurMonth?'cur':''}">${K(['SS','FW','이월','미확인'].reduce((n,x)=>n+data[m][x][1],0))}</td>`).join('')+'</tr>';
+  return `<div class="tb ssum"><div class="tl" style="margin-bottom:2px">시즌별 재고금액 (SS 2~8월 / FW 9~1월 · 최초 재고 확인월 기준)</div><table><thead><tr><th></th>${th}</tr></thead><tbody>${tr}${tt}</tbody></table></div>`;
+}
 function renderStockTotal(){
   const el=document.getElementById('stock-total'); if(!el) return;
   const sm=(G.summary||[]).find(s=>s.month===stockCurMonth);
@@ -697,7 +733,7 @@ function renderStockTotal(){
   if(sm) h+=box('main',(G.year?G.year+'년 ':'')+stockCurMonth+' 합계',sm.qty,sm.amount,'');
   else h+=box('main',stockCurMonth+' 합계',fq,fa,'');
   if(filtered&&sm) h+=box('','필터 결과 '+fmt(stockFiltered.length)+'건',fq,fa,sm.amount?(fa/sm.amount*100).toFixed(1)+'% 비중':'');
-  el.innerHTML=h;
+  el.innerHTML=h+ssnSumHtml();
 }
 function renderStockTable(){
   renderStockTotal();
