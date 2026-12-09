@@ -699,29 +699,32 @@ function stockPg(d){ const max=Math.ceil(stockFiltered.length/PAGE)-1; stockPage
 let SSN_SUM=null;
 function buildSsnSum(){
   if(!G.firstSeen){ SSN_SUM=null; return; }
-  const months=Object.keys(G.stockByMonth).sort((a,b)=>parseInt(a)-parseInt(b)), out={};
+  const months=Object.keys(G.stockByMonth).sort((a,b)=>parseInt(a)-parseInt(b));
+  let maxY=0; Object.keys(G.firstSeen).forEach(c=>{ const i=seasonInfo(c); if(i&&i.key>0) maxY=Math.max(maxY,Math.floor(i.key/10)); });
+  const old='~'+String(maxY-2).slice(2)+'년';   // 최근 2개 연도만 개별 표시, 그 이전은 묶음
+  const rowOf=i=>{ if(!i||i.label==='미확인') return '미확인'; if(i.label==='이월') return '이월'; return Math.floor(i.key/10)>=maxY-1?i.label:old; };
+  const keys=new Set(), out={};
   months.forEach(m=>{
-    const r={SS:[0,0],FW:[0,0],'이월':[0,0],'미확인':[0,0]};
-    (G.stockByMonth[m]||[]).forEach(d=>{
-      const i=seasonInfo(d.code); const k=!i?'미확인':(i.label==='이월'||i.label==='미확인')?i.label:i.label.slice(2);
-      const t=r[k]||r['미확인']; t[0]+=d.qty||0; t[1]+=d.amt||0;
-    });
+    const r={};
+    (G.stockByMonth[m]||[]).forEach(d=>{ const k=rowOf(seasonInfo(d.code)); keys.add(k); const t=r[k]||(r[k]=[0,0]); t[0]+=d.qty||0; t[1]+=d.amt||0; });
     out[m]=r;
   });
-  SSN_SUM={months,data:out};
+  const ord=k=>{ if(k==='이월') return -1; if(k==='미확인') return -2; if(k===old) return 0; const y=2000+(+k.slice(0,2)); return y*10+(k.endsWith('SS')?1:2); };
+  SSN_SUM={months,data:out,rows:[...keys].sort((a,b)=>ord(b)-ord(a))};
 }
 function ssnSumHtml(){
   if(!SSN_SUM||!SSN_SUM.months.length) return '';
-  const {months,data}=SSN_SUM;
-  const rows=['SS','FW','이월','미확인'].filter(k=>months.some(m=>data[m][k][0]||data[m][k][1]));
-  const lbl={SS:'SS 시즌',FW:'FW 시즌','이월':'이월(23년 이전)','미확인':'미확인'};
-  const th=months.map(m=>`<th class="${m===stockCurMonth?'cur':''}">${m}</th>`).join('');
-  const tr=rows.map(k=>`<tr><td><span class="ssn ${k==='SS'?'ssn-ss':k==='FW'?'ssn-fw':k==='이월'?'ssn-old':'ssn-na'}">${lbl[k]}</span></td>`+months.map(m=>{
-    const a=data[m][k][1], tot=['SS','FW','이월','미확인'].reduce((n,x)=>n+data[m][x][1],0);
-    return `<td class="${m===stockCurMonth?'cur':''}" title="${fmt(data[m][k][0])}개 · ${fmt(a)}원">${K(a)}<span class="pc">${tot?(a/tot*100).toFixed(0)+'%':''}</span></td>`;
+  const {months,data,rows}=SSN_SUM, cur=m=>m===stockCurMonth?'cur':'';
+  const tot=m=>rows.reduce((n,k)=>n+((data[m][k]||[0,0])[1]),0);
+  const cls=k=>k==='이월'?'ssn-old':k==='미확인'?'ssn-na':k.endsWith('SS')?'ssn-ss':k.endsWith('FW')?'ssn-fw':'ssn-old';
+  const nm=k=>k==='이월'?'이월(22.12말 기초)':k.startsWith('~')?k+' 시즌':k;
+  const th=months.map(m=>`<th class="${cur(m)}">${m}</th>`).join('');
+  const tr=rows.map(k=>`<tr><td><span class="ssn ${cls(k)}">${nm(k)}</span></td>`+months.map(m=>{
+    const v=data[m][k]||[0,0], t=tot(m);
+    return `<td class="${cur(m)}" title="${fmt(v[0])}개 · ${fmt(v[1])}원">${v[1]?K(v[1]):'-'}<span class="pc">${t&&v[1]?(v[1]/t*100).toFixed(0)+'%':''}</span></td>`;
   }).join('')+'</tr>').join('');
-  const tt=`<tr class="tot"><td>합계</td>`+months.map(m=>`<td class="${m===stockCurMonth?'cur':''}">${K(['SS','FW','이월','미확인'].reduce((n,x)=>n+data[m][x][1],0))}</td>`).join('')+'</tr>';
-  return `<div class="tb ssum"><div class="tl" style="margin-bottom:2px">시즌별 재고금액 (SS 2~8월 / FW 9~1월 · 최초 재고 확인월 기준)</div><table><thead><tr><th></th>${th}</tr></thead><tbody>${tr}${tt}</tbody></table></div>`;
+  const tt=`<tr class="tot"><td>합계</td>`+months.map(m=>`<td class="${cur(m)}">${K(tot(m))}</td>`).join('')+'</tr>';
+  return `<div class="tb ssum"><div class="tl" style="margin-bottom:2px">시즌별 재고금액 (SS 2~8월 / FW 9~1월 · 상품 최초 재고 확인월 기준)</div><table><thead><tr><th></th>${th}</tr></thead><tbody>${tr}${tt}</tbody></table></div>`;
 }
 function renderStockTotal(){
   const el=document.getElementById('stock-total'); if(!el) return;
